@@ -2,8 +2,7 @@ export interface GlobalSettings {
   electricityRate: number;
   waterRatePerPerson: number;
   wifiRatePerPerson: number;
-  closingPhrase: string;
-  messageStyle: "detailed" | "compact";
+  messageTemplate: string;
 }
 
 export interface Room {
@@ -12,13 +11,15 @@ export interface Room {
   baseRent: number;
   defaultPeople: number;
   lastElectricity: number;
-  note?: string;
+  lastBilledMonth?: string;
+  lastBilledAmount?: number;
 }
 
 export interface BillHistoryItem {
   id: string;
   roomId: string;
   roomName: string;
+  billingMonth: string;
   date: string;
   oldElec: number;
   newElec: number;
@@ -45,7 +46,6 @@ export interface BillInput {
   wifiRatePerPerson: number;
   adjustment: number;
   adjustmentReason: string;
-  closingPhrase: string;
 }
 
 export interface BillBreakdown {

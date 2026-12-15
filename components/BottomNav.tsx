@@ -17,21 +17,21 @@ export function BottomNav({
       <button
         type="button"
         onClick={() => onChange(id)}
-        className={`flex flex-1 flex-col items-center gap-1 py-2 text-xs font-semibold transition ${
-          active ? "text-emerald-600" : "text-slate-400"
+        className={`flex min-h-[52px] flex-1 flex-col items-center justify-center gap-1 px-2 text-[13px] font-bold leading-tight ${
+          active ? "text-emerald-700" : "text-slate-700"
         }`}
       >
-        <Icon className={`h-5 w-5 ${active ? "stroke-[2.4]" : ""}`} />
+        <Icon className="h-6 w-6" />
         {label}
       </button>
     );
   };
 
   return (
-    <nav className="fixed bottom-0 left-1/2 z-40 w-full max-w-md -translate-x-1/2 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
-      <div className="flex">
-        {item("calculator", "Tính tiền", Calculator)}
-        {item("settings", "Phòng & Cài đặt", Settings2)}
+    <nav className="fixed bottom-0 left-1/2 z-40 h-20 w-full max-w-md -translate-x-1/2 border-t-2 border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+      <div className="flex h-full">
+        {item("calculator", "Tính tiền nhà", Calculator)}
+        {item("settings", "Quản lý phòng & Giá", Settings2)}
       </div>
     </nav>
   );

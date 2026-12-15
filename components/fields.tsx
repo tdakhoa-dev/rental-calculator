@@ -1,46 +1,42 @@
 "use client";
 
-import { useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { useState, type ReactNode, type Ref } from "react";
 import { formatGrouped, parseGrouped } from "@/lib/format";
 
 type FieldShellProps = {
   label: string;
   hint?: string;
   suffix?: string;
-  children: React.ReactNode;
+  children: ReactNode;
   error?: boolean;
 };
 
 function FieldShell({ label, hint, suffix, children, error }: FieldShellProps) {
   return (
     <label className="block">
-      <span className="text-sm font-medium text-slate-600">{label}</span>
+      <span className="text-base font-medium text-slate-900">{label}</span>
       <div
-        className={`mt-1.5 flex items-center rounded-xl border bg-white transition focus-within:ring-2 ${
+        className={`mt-1.5 flex items-center rounded-xl border-2 bg-white transition ${
           error
-            ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/20"
-            : "border-slate-200 focus-within:border-emerald-500 focus-within:ring-emerald-500/20"
+            ? "border-red-500 focus-within:border-red-600"
+            : "border-slate-300 focus-within:border-emerald-600"
         }`}
       >
         {children}
         {suffix ? (
-          <span className="pr-3 text-sm font-medium text-slate-400 whitespace-nowrap">
+          <span className="pr-3 text-base font-medium text-slate-700 whitespace-nowrap">
             {suffix}
           </span>
         ) : null}
       </div>
       {hint ? (
-        <p className={`mt-1 text-xs ${error ? "text-red-600" : "text-slate-500"}`}>
+        <p className={`mt-1 text-base ${error ? "text-red-700" : "text-slate-700"}`}>
           {hint}
         </p>
       ) : null}
     </label>
   );
 }
-
-const inputClass =
-  "w-full bg-transparent px-3 py-3 text-[17px] font-semibold tabular-nums outline-none placeholder:font-normal placeholder:text-slate-300";
 
 type NumberFieldProps = {
   label: string;
@@ -51,6 +47,8 @@ type NumberFieldProps = {
   error?: boolean;
   allowNegative?: boolean;
   placeholder?: string;
+  large?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
 };
 
 export function NumberField({
@@ -62,16 +60,21 @@ export function NumberField({
   error,
   allowNegative,
   placeholder = "0",
+  large,
+  inputRef,
 }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
 
   return (
     <FieldShell label={label} suffix={suffix} hint={hint} error={error}>
       <input
+        ref={inputRef}
         inputMode="numeric"
         autoComplete="off"
         placeholder={placeholder}
-        className={inputClass}
+        className={`w-full bg-transparent px-3 outline-none placeholder:font-medium placeholder:text-slate-400 tabular-nums text-slate-900 ${
+          large ? "h-14 text-2xl font-bold" : "h-12 text-xl font-bold"
+        }`}
         value={
           draft !== null ? draft : value === null ? "" : formatGrouped(value)
         }
@@ -102,19 +105,19 @@ type StepperProps = {
 export function Stepper({ label, value, onChange, min = 0, max = 20 }: StepperProps) {
   return (
     <div>
-      <span className="text-sm font-medium text-slate-600">{label}</span>
-      <div className="mt-1.5 flex items-center gap-2">
+      <span className="text-base font-medium text-slate-900">{label}</span>
+      <div className="mt-1.5 flex items-center gap-3">
         <button
           type="button"
-          aria-label="Giảm"
           onClick={() => onChange(Math.max(min, value - 1))}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-sm active:scale-95"
+          className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-slate-300 bg-white text-slate-900 active:scale-95"
         >
-          <Minus className="h-5 w-5" />
+          <span className="text-2xl font-bold leading-none">−</span>
+          <span className="text-xs font-medium">Giảm</span>
         </button>
         <input
           inputMode="numeric"
-          className="h-12 w-full rounded-xl border border-slate-200 bg-white text-center text-lg font-semibold tabular-nums outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+          className="h-14 w-full rounded-xl border-2 border-slate-300 bg-white text-center text-2xl font-bold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
           value={value}
           onChange={(e) => {
             const n = parseGrouped(e.target.value);
@@ -127,11 +130,11 @@ export function Stepper({ label, value, onChange, min = 0, max = 20 }: StepperPr
         />
         <button
           type="button"
-          aria-label="Tăng"
           onClick={() => onChange(Math.min(max, value + 1))}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-sm active:scale-95"
+          className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-slate-300 bg-white text-slate-900 active:scale-95"
         >
-          <Plus className="h-5 w-5" />
+          <span className="text-2xl font-bold leading-none">+</span>
+          <span className="text-xs font-medium">Tăng</span>
         </button>
       </div>
     </div>
@@ -148,14 +151,45 @@ type TextFieldProps = {
 export function TextField({ label, value, onChange, placeholder }: TextFieldProps) {
   return (
     <label className="block">
-      <span className="text-sm font-medium text-slate-600">{label}</span>
+      <span className="text-base font-medium text-slate-900">{label}</span>
       <input
         type="text"
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-[16px] outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+        className="mt-1.5 h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-lg font-medium text-slate-900 outline-none focus:border-emerald-600"
       />
+    </label>
+  );
+}
+
+type TextAreaFieldProps = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  hint?: string;
+  rows?: number;
+};
+
+export function TextAreaField({
+  label,
+  value,
+  onChange,
+  hint,
+  rows = 10,
+}: TextAreaFieldProps) {
+  return (
+    <label className="block">
+      <span className="text-base font-medium text-slate-900">{label}</span>
+      <textarea
+        value={value}
+        rows={rows}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1.5 w-full resize-y rounded-xl border-2 border-slate-300 bg-white px-3 py-3 font-sans text-base font-medium leading-relaxed text-slate-900 outline-none focus:border-emerald-600"
+      />
+      {hint ? (
+        <p className="mt-1 text-base font-medium text-slate-700">{hint}</p>
+      ) : null}
     </label>
   );
 }

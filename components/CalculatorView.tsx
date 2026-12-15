@@ -1,34 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Copy,
-  Save,
-  Zap,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { calculateBill, generateMessage } from "@/lib/bill";
 import { copyToClipboard } from "@/lib/clipboard";
-import { formatVnd } from "@/lib/format";
-import type { AppData, BillHistoryItem } from "@/lib/types";
+import {
+  currentMonthKey,
+  formatMonthYear,
+  formatVnd,
+  formatVndShort,
+} from "@/lib/format";
+import type { AppData, BillHistoryItem, Room } from "@/lib/types";
 import { NumberField, Stepper, TextField } from "./fields";
 
 type Props = {
   data: AppData;
   onSelectRoom: (id: string) => void;
   onFinalize: (roomId: string, newElec: number, item: BillHistoryItem) => void;
+  onResetMonth: () => void;
   onToast: (message: string) => void;
-  onStyleChange: (style: "detailed" | "compact") => void;
 };
 
 export function CalculatorView({
   data,
   onSelectRoom,
   onFinalize,
+  onResetMonth,
   onToast,
-  onStyleChange,
 }: Props) {
   const room = data.rooms.find((r) => r.id === data.selectedRoomId) ?? null;
+  const month = currentMonthKey();
+  const newElecRef = useRef<HTMLInputElement>(null);
 
   const [newElec, setNewElec] = useState<number | null>(null);
   const [oldElec, setOldElec] = useState(0);
@@ -39,28 +41,35 @@ export function CalculatorView({
   const [wifiRate, setWifiRate] = useState(data.settings.wifiRatePerPerson);
   const [adjustment, setAdjustment] = useState<number | null>(0);
   const [adjustmentReason, setAdjustmentReason] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [ratesOpen, setRatesOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [justFinalized, setJustFinalized] = useState(false);
 
   useEffect(() => {
     if (!room) return;
-    setOldElec(room.lastElectricity);
+    const billed = room.lastBilledMonth === month;
+    const hist = data.history.find(
+      (h) => h.roomId === room.id && h.billingMonth === month,
+    );
+    setOldElec(billed && hist ? hist.oldElec : room.lastElectricity);
+    setNewElec(billed && hist ? hist.newElec : null);
     setPeople(room.defaultPeople);
     setBaseRent(room.baseRent);
     setElecRate(data.settings.electricityRate);
     setWaterRate(data.settings.waterRatePerPerson);
     setWifiRate(data.settings.wifiRatePerPerson);
-    setNewElec(null);
     setAdjustment(0);
     setAdjustmentReason("");
-    setCopied(false);
-    // Only re-seed when the selected room changes
+    setJustFinalized(false);
+    const t = window.setTimeout(() => newElecRef.current?.focus(), 80);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room?.id]);
 
   const adj = adjustment ?? 0;
-  // Empty "số điện mới" means not entered yet → treat consumption as 0, not a meter rollback
   const currentNew = newElec ?? oldElec;
   const invalidElec = newElec !== null && newElec < oldElec;
+  const usedKwh = newElec === null ? 0 : newElec - oldElec;
 
   const input = useMemo(
     () => ({
@@ -74,7 +83,6 @@ export function CalculatorView({
       wifiRatePerPerson: wifiRate,
       adjustment: adj,
       adjustmentReason,
-      closingPhrase: data.settings.closingPhrase,
     }),
     [
       room?.name,
@@ -87,39 +95,45 @@ export function CalculatorView({
       wifiRate,
       adj,
       adjustmentReason,
-      data.settings.closingPhrase,
     ],
   );
 
   const breakdown = useMemo(() => calculateBill(input), [input]);
   const message = useMemo(
-    () => generateMessage(data.settings.messageStyle, input, breakdown),
-    [data.settings.messageStyle, input, breakdown],
+    () => generateMessage(data.settings.messageTemplate, input, breakdown),
+    [data.settings.messageTemplate, input, breakdown],
   );
 
-  const handleCopy = async () => {
-    const ok = await copyToClipboard(message);
-    if (ok) {
-      setCopied(true);
-      onToast("Đã copy!");
-      window.setTimeout(() => setCopied(false), 1800);
-    } else {
-      onToast("Không copy được, hãy chọn và copy thủ công.");
-    }
-  };
+  const billedRooms = data.rooms.filter((r) => r.lastBilledMonth === month);
+  const completedCount = billedRooms.length;
+  const totalRooms = data.rooms.length;
+  const allDone = totalRooms > 0 && completedCount === totalRooms;
+  const progressPct = totalRooms ? (completedCount / totalRooms) * 100 : 0;
 
-  const handleFinalize = () => {
-    if (!room || newElec === null) {
-      onToast("Nhập số điện mới trước khi chốt sổ.");
-      return;
+  const estimatedHouseTotal = data.rooms.reduce((sum, r) => {
+    if (r.lastBilledMonth === month && typeof r.lastBilledAmount === "number") {
+      return sum + r.lastBilledAmount;
     }
-    const item: BillHistoryItem = {
+    return (
+      sum +
+      r.baseRent +
+      r.defaultPeople *
+        (data.settings.waterRatePerPerson + data.settings.wifiRatePerPerson)
+    );
+  }, 0);
+
+  const nextUnbilled = nextUnbilledRoom(data.rooms, room?.id ?? null, month);
+
+  const makeHistoryItem = (): BillHistoryItem | null => {
+    if (!room || newElec === null) return null;
+    return {
       id:
         typeof crypto !== "undefined" && crypto.randomUUID
           ? crypto.randomUUID()
           : `bill-${Date.now()}`,
       roomId: room.id,
       roomName: room.name,
+      billingMonth: month,
       date: new Date().toISOString(),
       oldElec,
       newElec,
@@ -127,18 +141,47 @@ export function CalculatorView({
       totalAmount: breakdown.grandTotal,
       generatedText: message,
     };
+  };
+
+  const handleCopyDraft = async () => {
+    const ok = await copyToClipboard(message);
+    onToast(
+      ok
+        ? "Đã sao chép nháp. Chưa chốt số điện."
+        : "Không sao chép được. Hãy chọn chữ và sao chép tay.",
+    );
+  };
+
+  const handleCopyAndFinalize = async () => {
+    if (!room || newElec === null) {
+      onToast("Nhập số điện mới trước khi chốt sổ.");
+      newElecRef.current?.focus();
+      return;
+    }
+    const item = makeHistoryItem();
+    if (!item) return;
+    const ok = await copyToClipboard(message);
     onFinalize(room.id, newElec, item);
     setOldElec(newElec);
-    setNewElec(null);
-    onToast("Đã chốt sổ & lưu chỉ số điện!");
+    setJustFinalized(true);
+    onToast(
+      ok
+        ? `Đã sao chép & chốt sổ ${room.name}!`
+        : "Đã chốt sổ. Sao chép tay nếu cần.",
+    );
+  };
+
+  const goNextRoom = (next: Room) => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    onSelectRoom(next.id);
   };
 
   if (data.rooms.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-100 bg-white p-6 text-center shadow-sm">
-        <p className="font-semibold text-slate-800">Chưa có phòng nào</p>
-        <p className="mt-1 text-sm text-slate-500">
-          Vào tab Phòng & Cài đặt để thêm phòng trọ.
+      <div className="rounded-2xl border-2 border-slate-200 bg-white p-6 text-center">
+        <p className="text-lg font-bold text-slate-900">Chưa có phòng nào</p>
+        <p className="mt-1 text-base text-slate-700">
+          Vào tab Quản lý phòng & Giá để thêm phòng trọ.
         </p>
       </div>
     );
@@ -146,219 +189,299 @@ export function CalculatorView({
 
   return (
     <div className="space-y-4">
-      <div className="-mx-1 overflow-x-auto scrollbar-none">
-        <div className="flex gap-2 px-1 pb-1">
+      <section className="rounded-2xl border-2 border-slate-200 bg-white p-4">
+        <p className="text-base font-medium text-slate-900">
+          Kỳ thu tiền: Tháng {formatMonthYear()}
+        </p>
+        <p className="text-base font-medium text-slate-700">
+          Tự theo ngày trên điện thoại
+        </p>
+        <p className="mt-1 text-lg font-bold text-slate-900">
+          Đã chốt: {completedCount}/{totalRooms} phòng
+        </p>
+        <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-200">
+          <div
+            className="h-full rounded-full bg-emerald-600 transition-all"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setSummaryOpen((v) => !v)}
+          className="mt-3 flex min-h-[52px] w-full items-center justify-between rounded-xl border-2 border-slate-300 px-3 text-base font-medium text-slate-900"
+        >
+          Xem bảng tổng kết tháng
+          <ChevronDown
+            className={`h-5 w-5 ${summaryOpen ? "rotate-180" : ""}`}
+          />
+        </button>
+        {summaryOpen ? (
+          <div className="mt-3 space-y-2">
+            {data.rooms.map((r) => {
+              const done = r.lastBilledMonth === month;
+              return (
+                <div
+                  key={r.id}
+                  className="flex items-center justify-between gap-2 text-base font-medium text-slate-900"
+                >
+                  <span>{r.name}</span>
+                  <span>
+                    {done
+                      ? `Đã chốt: ${formatVnd(r.lastBilledAmount ?? 0)} ✅`
+                      : "Chưa tính"}
+                  </span>
+                </div>
+              );
+            })}
+            <p className="pt-2 text-lg font-extrabold text-emerald-700">
+              Tổng tiền dự kiến cả nhà: {formatVnd(estimatedHouseTotal)}
+            </p>
+            <button
+              type="button"
+              onClick={onResetMonth}
+              className="min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-white text-base font-semibold text-slate-900"
+            >
+              Làm mới trạng thái tháng này
+            </button>
+          </div>
+        ) : null}
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-lg font-bold text-slate-900">
+          Bước 1: Chọn phòng
+        </h2>
+        <div
+          className={`grid gap-3 ${
+            data.rooms.length > 6 ? "grid-cols-3" : "grid-cols-2"
+          }`}
+        >
           {data.rooms.map((r) => {
             const active = r.id === room?.id;
+            const billed = r.lastBilledMonth === month;
             return (
               <button
                 key={r.id}
                 type="button"
                 onClick={() => onSelectRoom(r.id)}
-                className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${
+                className={`min-h-[52px] rounded-xl px-2 text-lg font-bold ${
                   active
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "bg-white text-slate-600 ring-1 ring-slate-200"
+                    ? "bg-emerald-700 text-white ring-4 ring-emerald-200"
+                    : billed
+                      ? "border-2 border-emerald-500 bg-emerald-50 text-emerald-900"
+                      : "border-2 border-slate-300 bg-white text-slate-900"
                 }`}
               >
-                {r.name}
+                {billed && !active ? `✅ ${r.name}` : r.name}
               </button>
             );
           })}
         </div>
-      </div>
-
-      {room?.note ? (
-        <p className="text-xs text-slate-500">Ghi chú: {room.note}</p>
-      ) : null}
-
-      <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">
-            <Zap className="h-4 w-4 text-amber-500" />
-            Chỉ số điện
-          </h2>
-          {newElec !== null ? (
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                invalidElec
-                  ? "bg-red-50 text-red-700"
-                  : "bg-emerald-50 text-emerald-700"
-              }`}
-            >
-              Tiêu thụ: {breakdown.usedKwh} kWh
-            </span>
-          ) : (
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500">
-              Tiêu thụ: — kWh
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <NumberField
-            label="Số điện mới"
-            value={newElec}
-            onChange={setNewElec}
-            suffix="kWh"
-            error={invalidElec}
-            placeholder="Nhập số"
-          />
-          <NumberField
-            label="Số điện cũ"
-            value={oldElec}
-            onChange={(v) => setOldElec(v ?? 0)}
-            suffix="kWh"
-          />
-        </div>
-        {invalidElec ? (
-          <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-600">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            Số điện mới nhỏ hơn số điện cũ. Kiểm tra lại chỉ số.
-          </p>
-        ) : null}
-
-        <div className="mt-4">
-          <Stepper label="Số người ở" value={people} onChange={setPeople} />
-        </div>
       </section>
 
-      <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-        <h2 className="mb-3 text-sm font-semibold text-slate-700">
-          Đơn giá & điều chỉnh
+      <section className="rounded-2xl border-2 border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-lg font-bold text-slate-900">
+          Bước 2: Nhập chỉ số tháng này
         </h2>
         <div className="space-y-3">
           <NumberField
-            label="Tiền phòng"
-            value={baseRent}
-            onChange={(v) => setBaseRent(v ?? 0)}
-            suffix="đ"
+            label="Số điện mới (đồng hồ hiện tại)"
+            value={newElec}
+            onChange={setNewElec}
+            suffix="ký"
+            error={invalidElec}
+            placeholder="Nhập số"
+            large
+            inputRef={newElecRef}
           />
-          <div className="grid grid-cols-1 gap-3">
+          <NumberField
+            label="Số điện cũ (tháng trước)"
+            value={oldElec}
+            onChange={(v) => setOldElec(v ?? 0)}
+            suffix="ký"
+          />
+          {newElec !== null ? (
+            <p
+              className={`rounded-xl px-3 py-2 text-base font-bold ${
+                invalidElec
+                  ? "bg-red-100 text-red-800"
+                  : "bg-emerald-50 text-emerald-800"
+              }`}
+            >
+              Điện tiêu thụ: {usedKwh} ký
+            </p>
+          ) : (
+            <p className="rounded-xl bg-slate-100 px-3 py-2 text-base font-medium text-slate-900">
+              Điện tiêu thụ: — ký
+            </p>
+          )}
+          {invalidElec ? (
+            <div className="rounded-xl border-2 border-red-500 bg-red-50 p-3 text-base font-bold text-red-800">
+              ⚠️ Số điện mới đang nhỏ hơn số cũ ({oldElec}). Vui lòng kiểm tra
+              lại!
+            </div>
+          ) : null}
+          <Stepper label="Số người ở" value={people} onChange={setPeople} />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setRatesOpen((v) => !v)}
+          className="mt-4 flex min-h-[52px] w-full items-center justify-between rounded-xl border-2 border-slate-300 px-3 text-left"
+        >
+          <span>
+            <span className="block text-base font-bold text-slate-900">
+              Giá phòng / điện / nước / wifi /  phụ thu
+            </span>
+            <span className="text-base font-medium text-slate-700">
+              Phòng {formatVndShort(baseRent)} • Điện {formatVndShort(elecRate)}{" "}
+              • Nước {formatVndShort(waterRate)} • Wifi {formatVndShort(wifiRate)}
+            </span>
+          </span>
+          <ChevronDown className={`h-5 w-5 shrink-0 ${ratesOpen ? "rotate-180" : ""}`} />
+        </button>
+        {ratesOpen ? (
+          <div className="mt-3 space-y-3">
             <NumberField
-              label="Đơn giá điện"
-              value={elecRate}
-              onChange={(v) => setElecRate(v ?? 0)}
-              suffix="đ/kWh"
+              label="Tiền phòng"
+              value={baseRent}
+              onChange={(v) => setBaseRent(v ?? 0)}
+              suffix="đ"
             />
             <NumberField
-              label="Đơn giá nước"
+              label="Giá điện"
+              value={elecRate}
+              onChange={(v) => setElecRate(v ?? 0)}
+              suffix="đ/ký"
+            />
+            <NumberField
+              label="Giá nước"
               value={waterRate}
               onChange={(v) => setWaterRate(v ?? 0)}
               suffix="đ/người"
             />
             <NumberField
-              label="Đơn giá wifi"
+              label="Giá wifi"
               value={wifiRate}
               onChange={(v) => setWifiRate(v ?? 0)}
               suffix="đ/người"
             />
+            <NumberField
+              label="Phụ thu / Giảm trừ"
+              value={adjustment}
+              onChange={setAdjustment}
+              allowNegative
+              suffix="đ"
+              hint="Số dương = phụ thu, số âm = giảm trừ"
+            />
+            <TextField
+              label="Lý do phụ thu"
+              value={adjustmentReason}
+              onChange={setAdjustmentReason}
+              placeholder="Tiền rác, trừ tiền sửa vòi nước..."
+            />
           </div>
-          <NumberField
-            label="Phụ thu / Giảm trừ"
-            value={adjustment}
-            onChange={setAdjustment}
-            allowNegative
-            suffix="đ"
-            hint="Số dương = phụ thu, số âm = giảm trừ"
-          />
-          <TextField
-            label="Lý do (tuỳ chọn)"
-            value={adjustmentReason}
-            onChange={setAdjustmentReason}
-            placeholder="Tiền rác, trừ tiền sửa vòi nước..."
-          />
-        </div>
+        ) : null}
       </section>
 
-      <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium text-slate-500">Tổng cộng</p>
-            <p className="text-3xl font-bold tracking-tight text-emerald-700 tabular-nums">
-              {formatVnd(breakdown.grandTotal)}
-            </p>
-          </div>
-        </div>
-        <ul className="mt-3 space-y-1 text-sm text-slate-600">
+      <section className="rounded-2xl border-2 border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-lg font-bold text-slate-900">
+          Bước 3: Sao chép & chuyển phòng
+        </h2>
+        <ul className="space-y-2 text-lg font-medium text-slate-900">
           <li className="flex justify-between">
             <span>Tiền phòng</span>
-            <span className="tabular-nums">{formatVnd(baseRent)}</span>
+            <span className="font-bold tabular-nums">{formatVnd(baseRent)}</span>
           </li>
           <li className="flex justify-between">
-            <span>Tiền điện ({breakdown.usedKwh} kWh)</span>
-            <span className="tabular-nums">{formatVnd(breakdown.elecTotal)}</span>
+            <span>Tiền điện</span>
+            <span className="font-bold tabular-nums">
+              {formatVnd(breakdown.elecTotal)}
+            </span>
           </li>
           <li className="flex justify-between">
             <span>Tiền nước</span>
-            <span className="tabular-nums">{formatVnd(breakdown.waterTotal)}</span>
+            <span className="font-bold tabular-nums">
+              {formatVnd(breakdown.waterTotal)}
+            </span>
           </li>
           <li className="flex justify-between">
             <span>Tiền wifi</span>
-            <span className="tabular-nums">{formatVnd(breakdown.wifiTotal)}</span>
+            <span className="font-bold tabular-nums">
+              {formatVnd(breakdown.wifiTotal)}
+            </span>
           </li>
           {adj !== 0 ? (
             <li className="flex justify-between">
               <span>{adj > 0 ? "Phụ thu" : "Giảm trừ"}</span>
-              <span className="tabular-nums">{formatVnd(adj)}</span>
+              <span className="font-bold tabular-nums">{formatVnd(adj)}</span>
             </li>
           ) : null}
         </ul>
-      </section>
-
-      <section className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => onStyleChange("detailed")}
-            className={`rounded-lg px-2 py-2 text-xs font-semibold ${
-              data.settings.messageStyle === "detailed"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500"
-            }`}
-          >
-            Mẫu chi tiết
-          </button>
-          <button
-            type="button"
-            onClick={() => onStyleChange("compact")}
-            className={`rounded-lg px-2 py-2 text-xs font-semibold ${
-              data.settings.messageStyle === "compact"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500"
-            }`}
-          >
-            Mẫu ngắn gọn
-          </button>
+        <div className="mt-3 rounded-xl bg-emerald-50 px-3 py-3">
+          <p className="text-base font-bold text-emerald-900">TỔNG CỘNG</p>
+          <p className="text-3xl font-extrabold tabular-nums text-emerald-700">
+            {formatVnd(breakdown.grandTotal)}
+          </p>
         </div>
-        <p className="mt-2 text-[11px] text-slate-400">
-          {data.settings.messageStyle === "detailed"
-            ? "Dễ nhìn trên Zalo"
-            : "Kiểu tin nhắn truyền thống"}
-        </p>
-        <pre className="mt-3 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-3 font-sans text-sm leading-relaxed text-slate-700">
+
+        <pre className="mt-3 whitespace-pre-wrap break-words rounded-xl border-2 border-slate-300 bg-slate-50 p-3 font-sans text-base font-medium leading-relaxed text-slate-900">
           {message}
         </pre>
       </section>
 
-      <div className="space-y-2 pb-2">
+      <div className="space-y-3 pb-2">
         <button
           type="button"
-          onClick={handleCopy}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-base font-semibold text-white shadow-sm active:scale-[0.99]"
+          onClick={() => void handleCopyAndFinalize()}
+          className="flex h-16 w-full items-center justify-center rounded-xl bg-emerald-600 text-lg font-extrabold text-white shadow-md hover:bg-emerald-700"
         >
-          <Copy className="h-5 w-5" />
-          {copied ? "Đã copy!" : "Copy tin nhắn"}
+          SAO CHÉP & CHỐT SỔ {room?.name.toUpperCase()}
         </button>
         <button
           type="button"
-          onClick={handleFinalize}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-3.5 text-base font-semibold text-slate-700 active:scale-[0.99]"
+          onClick={() => void handleCopyDraft()}
+          className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white text-base font-semibold text-slate-700"
         >
-          <Save className="h-5 w-5" />
-          Chốt sổ & Lưu chỉ số điện
+          Chỉ sao chép nháp (chưa chốt số điện)
         </button>
+
+        {justFinalized && room ? (
+          <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
+            <p className="text-lg font-bold text-emerald-900">
+              ✅ Đã sao chép tin nhắn & chốt sổ {room.name}! Mở Zalo bấm
+              &apos;Dán&apos; để gửi.
+            </p>
+            {allDone ? (
+              <p className="mt-3 rounded-xl bg-emerald-600 p-3 text-lg font-extrabold text-white">
+                🎉 Tuyệt vời! Bạn đã tính xong toàn bộ {totalRooms} phòng trong
+                tháng này!
+              </p>
+            ) : nextUnbilled ? (
+              <button
+                type="button"
+                onClick={() => goNextRoom(nextUnbilled)}
+                className="mt-3 h-14 w-full rounded-xl bg-blue-600 text-lg font-bold text-white hover:bg-blue-700"
+              >
+                TÍNH TIẾP {nextUnbilled.name.toUpperCase()} →
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
+}
+
+function nextUnbilledRoom(
+  rooms: Room[],
+  currentId: string | null,
+  month: string,
+): Room | null {
+  const idx = rooms.findIndex((r) => r.id === currentId);
+  const rotated =
+    idx >= 0
+      ? [...rooms.slice(idx + 1), ...rooms.slice(0, idx)]
+      : rooms;
+  return rotated.find((r) => r.lastBilledMonth !== month) ?? null;
 }

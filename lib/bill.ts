@@ -1,6 +1,15 @@
 import { formatMonthYear, formatVnd, formatVndShort } from "./format";
 import type { BillBreakdown, BillInput } from "./types";
 
+export const DEFAULT_MESSAGE_TEMPLATE = `🏠 TIỀN NHÀ {tenPhong} (Tháng {thang})
+- Số điện: {dienCu} → {dienMoi} ({tieuThu} ký x {giaDien}) = {tienDien}
+- Tiền phòng: {tienPhong}
+- Tiền điện: {tienDien}
+- Tiền nước ({soNguoi} người): {tienNuoc}
+- Tiền wifi ({soNguoi} người): {tienWifi}
+{phuThu}
+👉 Tổng cộng: {tongCong} ({tongCongNgan})!`;
+
 export function calculateBill(input: BillInput): BillBreakdown {
   const usedKwh = input.newElec - input.oldElec;
   const elecTotal = usedKwh * input.electricityRate;
@@ -11,58 +20,41 @@ export function calculateBill(input: BillInput): BillBreakdown {
   return { usedKwh, elecTotal, waterTotal, wifiTotal, grandTotal };
 }
 
-export function generateDetailedMessage(
-  input: BillInput,
-  breakdown: BillBreakdown,
-): string {
-  const lines = [
-    `🏠 TIỀN NHÀ ${input.roomName.toUpperCase()} (Tháng ${formatMonthYear()})`,
-    `- Số điện: ${input.oldElec} → ${input.newElec} (${breakdown.usedKwh} kWh x ${formatVndShort(input.electricityRate)}) = ${formatVndShort(breakdown.elecTotal)}`,
-    `- Tiền phòng: ${formatVndShort(input.baseRent)}`,
-    `- Tiền điện: ${formatVndShort(breakdown.elecTotal)}`,
-    `- Tiền nước (${input.people} người x ${formatVndShort(input.waterRatePerPerson)}): ${formatVndShort(breakdown.waterTotal)}`,
-    `- Tiền wifi (${input.people} người x ${formatVndShort(input.wifiRatePerPerson)}): ${formatVndShort(breakdown.wifiTotal)}`,
-  ];
-
-  if (input.adjustment !== 0) {
-    const label = input.adjustment > 0 ? "Phụ thu" : "Giảm trừ";
-    const reason = input.adjustmentReason.trim()
-      ? ` (${input.adjustmentReason.trim()})`
-      : "";
-    lines.push(
-      `- ${label}${reason}: ${formatVndShort(input.adjustment)}`,
-    );
-  }
-
-  lines.push(
-    `👉 Tổng cộng: ${formatVnd(breakdown.grandTotal)} (${formatVndShort(breakdown.grandTotal)}) ${input.closingPhrase}!`,
-  );
-
-  return lines.join("\n");
-}
-
-export function generateCompactMessage(
-  input: BillInput,
-  breakdown: BillBreakdown,
-): string {
-  const extra =
-    input.adjustment !== 0
-      ? ` ${input.adjustmentReason.trim() || (input.adjustment > 0 ? "phụ thu" : "giảm trừ")} ${formatVndShort(input.adjustment)}`
-      : "";
-
-  return [
-    `Số điện cũ ${input.oldElec} số điện mới ${input.newElec}`,
-    `Tiền phòng ${formatVndShort(input.baseRent)} tiền điện ${formatVndShort(breakdown.elecTotal)} tiền nước ${formatVndShort(breakdown.waterTotal)} tiền wifi ${formatVndShort(breakdown.wifiTotal)}${extra}`,
-    `Tổng cộng ${formatVndShort(breakdown.grandTotal)} ${input.closingPhrase}`,
-  ].join("\n");
-}
-
 export function generateMessage(
-  style: "detailed" | "compact",
+  template: string,
   input: BillInput,
   breakdown: BillBreakdown,
 ): string {
-  return style === "compact"
-    ? generateCompactMessage(input, breakdown)
-    : generateDetailedMessage(input, breakdown);
+  const phuThu =
+    input.adjustment !== 0
+      ? `- ${input.adjustment > 0 ? "Phụ thu" : "Giảm trừ"}${
+          input.adjustmentReason.trim()
+            ? ` (${input.adjustmentReason.trim()})`
+            : ""
+        }: ${formatVndShort(input.adjustment)}`
+      : "";
+
+  const vars: Record<string, string> = {
+    tenPhong: input.roomName.toUpperCase(),
+    thang: formatMonthYear(),
+    dienCu: String(input.oldElec),
+    dienMoi: String(input.newElec),
+    tieuThu: String(breakdown.usedKwh),
+    giaDien: formatVndShort(input.electricityRate),
+    tienPhong: formatVndShort(input.baseRent),
+    tienDien: formatVndShort(breakdown.elecTotal),
+    soNguoi: String(input.people),
+    tienNuoc: formatVndShort(breakdown.waterTotal),
+    tienWifi: formatVndShort(breakdown.wifiTotal),
+    phuThu,
+    tongCong: formatVnd(breakdown.grandTotal),
+    tongCongNgan: formatVndShort(breakdown.grandTotal),
+  };
+
+  const source = template.trim() ? template : DEFAULT_MESSAGE_TEMPLATE;
+  let out = source;
+  for (const [key, value] of Object.entries(vars)) {
+    out = out.replaceAll(`{${key}}`, value);
+  }
+  return out.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
 }

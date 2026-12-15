@@ -32,8 +32,13 @@ export function formatVndShort(amount: number): string {
 
   if (rest === 0) return `${sign}${millions}tr`;
   if (rest % 100_000 === 0) return `${sign}${millions}tr${rest / 100_000}`;
-  if (rest % 1_000 === 0) return `${sign}${millions}tr${rest / 1_000}`;
   return `${sign}${Math.round(abs / 1000)}k`;
+}
+
+export function currentMonthKey(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  return `${yyyy}-${mm}`;
 }
 
 function trimDecimal(n: number): string {
